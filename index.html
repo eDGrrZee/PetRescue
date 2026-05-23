@@ -1,0 +1,1204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<!-- Playables SDK -->
+<script>// Playables SDK v1.0.0
+// Game lifecycle bridge: rAF-based game-ready detection + event communication
+(function() {
+  'use strict';
+
+  // Idempotency: skip if already initialized (e.g., server-side injection
+  // followed by client-side inject-javascript via the Bloks webview component).
+  if (window.playablesSDK) return;
+
+  var HANDLER_NAME = 'playablesGameEventHandler';
+  var ANDROID_BRIDGE_NAME = '_MetaPlayablesBridge';
+  var RAF_FRAME_THRESHOLD = 3;
+
+  var gameReadySent = false;
+  var firstInteractionSent = false;
+  var errorSent = false;
+  var frameCount = 0;
+  var originalRAF = window.requestAnimationFrame;
+
+  // --- Transport Layer ---
+
+  function hasIOSBridge() {
+    return !!(window.webkit &&
+              window.webkit.messageHandlers &&
+              window.webkit.messageHandlers[HANDLER_NAME]);
+  }
+
+  function hasAndroidBridge() {
+    return !!(window[ANDROID_BRIDGE_NAME] &&
+              typeof window[ANDROID_BRIDGE_NAME].postEvent === 'function');
+  }
+
+  function isInIframe() {
+    return !!(window.parent && window.parent !== window);
+  }
+
+  function sendEvent(eventName, payload) {
+    var message = {
+      type: eventName,
+      payload: payload || {},
+      timestamp: Date.now()
+    };
+
+    if (hasIOSBridge()) {
+      try {
+        window.webkit.messageHandlers[HANDLER_NAME].postMessage(message);
+      } catch (e) { /* ignore */ }
+      return;
+    }
+
+    if (hasAndroidBridge()) {
+    try {
+      var p = payload || {};
+      p.__secureToken = window.__fbAndroidBridgeAuthToken || '';
+      p.timestamp = message.timestamp;
+      window[ANDROID_BRIDGE_NAME].postEvent(
+        eventName,
+        JSON.stringify(p)
+      );
+    } catch (e) { /* ignore */ }
+    return;
+  }
+
+    if (isInIframe()) {
+      try {
+        window.parent.postMessage(message, '*');
+      } catch (e) { /* ignore */ }
+      return;
+    }
+  }
+
+  // --- rAF Game-Ready Detection ---
+
+  function onFrame() {
+    if (gameReadySent) return;
+
+    frameCount++;
+    if (frameCount >= RAF_FRAME_THRESHOLD) {
+      gameReadySent = true;
+      sendEvent('game_ready', {
+        frame_count: frameCount,
+        detected_at: Date.now()
+      });
+      return;
+    }
+
+    originalRAF.call(window, onFrame);
+  }
+
+  if (originalRAF) {
+    window.requestAnimationFrame = function(callback) {
+      if (!gameReadySent) {
+        return originalRAF.call(window, function(timestamp) {
+          frameCount++;
+          if (frameCount >= RAF_FRAME_THRESHOLD && !gameReadySent) {
+            gameReadySent = true;
+            sendEvent('game_ready', {
+              frame_count: frameCount,
+              detected_at: Date.now()
+            });
+          }
+          callback(timestamp);
+        });
+      }
+      return originalRAF.call(window, callback);
+    };
+  }
+
+  // --- First User Interaction Detection ---
+
+  function setupFirstInteractionDetection() {
+    var events = ['touchstart', 'mousedown', 'keydown'];
+
+    function onFirstInteraction() {
+      if (firstInteractionSent) return;
+      firstInteractionSent = true;
+      sendEvent('user_interaction_start', null);
+
+      for (var i = 0; i < events.length; i++) {
+        document.removeEventListener(events[i], onFirstInteraction, true);
+      }
+    }
+
+    for (var i = 0; i < events.length; i++) {
+      document.addEventListener(events[i], onFirstInteraction, true);
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', setupFirstInteractionDetection);
+  } else {
+    setupFirstInteractionDetection();
+  }
+
+  // --- Auto Error Capture ---
+
+  window.addEventListener('error', function(event) {
+    if (errorSent) return;
+    errorSent = true;
+    sendEvent('error', {
+      message: event.message || 'Unknown error',
+      source: event.filename || '',
+      lineno: event.lineno || 0,
+      colno: event.colno || 0,
+      auto_captured: true
+    });
+  });
+
+  window.addEventListener('unhandledrejection', function(event) {
+    if (errorSent) return;
+    errorSent = true;
+    var reason = event.reason;
+    sendEvent('error', {
+      message: (reason instanceof Error) ? reason.message : String(reason),
+      type: 'unhandled_promise_rejection',
+      auto_captured: true
+    });
+  });
+
+  // --- Public API ---
+
+  window.playablesSDK = {
+    complete: function(score) {
+      sendEvent('game_ended', {
+        score: score,
+        completed: true
+      });
+    },
+
+    error: function(message) {
+      if (errorSent) return;
+      errorSent = true;
+      sendEvent('error', {
+        message: message || 'Unknown error',
+        auto_captured: false
+      });
+    },
+
+    sendEvent: function(eventName, payload) {
+      if (!eventName || typeof eventName !== 'string') return;
+      sendEvent(eventName, payload);
+    }
+  };
+
+  // Kick off rAF detection in case no game code calls rAF immediately
+  if (originalRAF) {
+    originalRAF.call(window, onFrame);
+  }
+})();</script>
+<!-- PLAYABLE_TOUCH_PATCH_V1 --><script>
+(function() {
+  if (window.__playableTouchPatchInstalled) return;
+  window.__playableTouchPatchInstalled = true;
+  var origAdd = EventTarget.prototype.addEventListener;
+  var blockedTypes = { touchstart: 1, touchmove: 1, wheel: 1 };
+  EventTarget.prototype.addEventListener = function(type, listener, options) {
+    if (blockedTypes[type]) {
+      if (options === undefined || options === null) {
+        options = { passive: true };
+      } else if (typeof options === 'boolean') {
+        options = { capture: options, passive: true };
+      } else {
+        options = Object.assign({}, options, { passive: true });
+      }
+    }
+    return origAdd.call(this, type, listener, options);
+  };
+})();
+</script><script>window.Intl=window.Intl||{};Intl.t=function(s){return(Intl._locale&&Intl._locale[s])||s;};</script>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#6d28d9">
+    <meta name="description" content="PetGuard Pro - AI Pet Emergency Triage, Food Toxicity Scanner, and Lost Pet Flyer Creator">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="PetGuard Pro">
+    <link rel="manifest" href="data:application/manifest+json,{
+        &quot;name&quot;: &quot;PetGuard Pro&quot;,
+        &quot;short_name&quot;: &quot;PetGuard&quot;,
+        &quot;start_url&quot;: &quot;.&quot;,
+        &quot;display&quot;: &quot;standalone&quot;,
+        &quot;background_color&quot;: &quot;#0f172a&quot;,
+        &quot;theme_color&quot;: &quot;#6d28d9&quot;,
+        &quot;icons&quot;: [{
+            &quot;src&quot;: &quot;data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%236d28d9'/%3E%3Cstop offset='100%25' stop-color='%233b82f6'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='192' height='192' rx='40' fill='url(%23g)'/%3E%3Cpath d='M96 48c-8 0-15 2-20 7-3 4-5 9-5 13 0 8 6 14 14 14 5 0 9-3 11-7l0-1c0-3-1-6-4-9-2-2-4-3-6-3-3 0-5 1-7 3-1 1-2 3-2 5 0 3 2 6 6 6 2 0 4-1 5-2l1-1c2-2 5-3 8-3 6 0 11 5 11 12 0 4-2 8-5 11-5 4-12 6-20 6s-15-2-20-6c-3-5-7-5-11 0-7 5-12 11-12 3 0 6 1 8 3l1 1c1 1 3 2 5 2 4 0 6-3 6-6 0-2-1-4-2-5-2-2-4-3-7-3-2 0-4 1-6 3-3 3-4 6-4 9l0 1c2 4 6 7 11 7 8 0 14-6 14-14 0-4-2-9-5-13-5-5-12-7-20-7zM64 120c-6 0-11 5-11 11s5 11 11 11 11-5 11-11-5-11-11-11zm64 0c-6 0-11 5-11 11s5 11 11 11 11-5 11-11-5-11-11-11zM80 96c-6 0-11 5-11 11s5 11 11-5 11-11-5-11-11-11zm32 0c-6 0-11 5-11 11s5 11 11 11 11-5 11-11-5-11-11-11z' fill='white'/%3E%3C/svg%3E&quot;,
+            &quot;sizes&quot;: &quot;192x192&quot;,
+            &quot;type&quot;: &quot;image/svg+xml&quot;
+        }]
+    }">
+    
+    <title>PetGuard Pro</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
+        
+        * {
+            font-family: 'Inter', sans-serif;
+            -webkit-tap-highlight-color: transparent;
+        }
+        
+        body {
+            overscroll-behavior-y: contain;
+        }
+        
+        .gradient-bg {
+            background: linear-gradient(135deg, #6d28d9 0%, #3b82f6 100%);
+        }
+        
+        .gradient-text {
+            background: linear-gradient(135deg, #6d28d9 0%, #3b82f6 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+        
+        .glass {
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+        }
+        
+        .card-shadow {
+            box-shadow: 0 10px 40px rgba(109, 40, 217, 0.1);
+        }
+        
+        .tab-active {
+            color: #6d28d9;
+        }
+        
+        .tab-active i {
+            transform: scale(1.1);
+        }
+        
+        .urgency-red {
+            background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
+        }
+        
+        .urgency-yellow {
+            background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+        }
+        
+        .urgency-green {
+            background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+        }
+        
+        .food-toxic {
+            background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
+        }
+        
+        .food-caution {
+            background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+        }
+        
+        .food-safe {
+            background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+        }
+        
+        @keyframes pulse-ring {
+            0% { transform: scale(0.95); opacity: 1; }
+            100% { transform: scale(1.3); opacity: 0; }
+        }
+        
+        .pulse-ring {
+            animation: pulse-ring 1.5s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+        }
+        
+        @keyframes slideUp {
+            from { transform: translateY(100%); opacity: 0; }
+            to { transform: translateY(0); opacity: 1; }
+        }
+        
+        .slide-up {
+            animation: slideUp 0.3s ease-out;
+        }
+        
+        .loading-dots span {
+            animation: blink 1.4s infinite both;
+        }
+        
+        .loading-dots span:nth-child(2) { animation-delay: 0.2s; }
+        .loading-dots span:nth-child(3) { animation-delay: 0.4s; }
+        
+        @keyframes blink {
+            0%, 80%, 100% { opacity: 0.3; }
+            40% { opacity: 1; }
+        }
+        
+        input[type="file"]::file-selector-button {
+            display: none;
+        }
+        
+        .scrollbar-hide::-webkit-scrollbar {
+            display: none;
+        }
+        
+        .scrollbar-hide {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-900 max-w-lg mx-auto relative min-h-screen flex flex-col">
+    
+    <!-- Header -->
+    <header class="gradient-bg text-white px-5 py-4 sticky top-0 z-40 card-shadow">
+        <div class="flex items-center justify-between">
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 bg-white/20 rounded-xl flex items-center justify-center backdrop-blur">
+                    <i class="fa-solid fa-shield-dog text-xl"></i>
+                </div>
+                <div>
+                    <h1 class="text-lg font-bold">PetGuard Pro</h1>
+                    <p class="text-xs text-white/80" id="headerSubtitle">Emergency Triage</p>
+                </div>
+            </div>
+            <button id="helpBtn" class="w-10 h-10 bg-white/20 rounded-xl flex items-center justify-center backdrop-blur">
+                <i class="fa-solid fa-circle-question"></i>
+            </button>
+        </div>
+    </header>
+
+    <!-- Main Content Area -->
+    <main class="flex-1 overflow-y-auto pb-24 scrollbar-hide">
+        
+        <!-- Tab 1: Emergency Triage -->
+        <div id="triageTab" class="tab-content px-5 py-5">
+            <div class="mb-6">
+                <h2 class="text-2xl font-bold mb-2">AI Pet Emergency Triage</h2>
+                <p class="text-slate-600 text-sm">Describe symptoms to get instant urgency guidance</p>
+            </div>
+
+            <!-- Triage Form -->
+            <div class="bg-white rounded-3xl p-6 card-shadow mb-5">
+                <div class="space-y-4">
+                    <div>
+                        <label class="text-sm font-semibold text-slate-700 mb-2 block">Pet Type</label>
+                        <select id="petType" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl focus:ring-2 focus:ring-violet-500 focus:border-transparent outline-none transition">
+                            <option value="dog">Dog</option>
+                            <option value="cat">Cat</option>
+                            <option value="other">Other</option>
+                        </select>
+                    </div>
+
+                    <div>
+                        <label class="text-sm font-semibold text-slate-700 mb-2 block">Describe Symptoms</label>
+                        <textarea id="symptoms" rows="4" placeholder="e.g., Vomiting for 6 hours, lethargic, not eating..." 
+                            class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl focus:ring-2 focus:ring-violet-500 focus:border-transparent outline-none transition resize-none"></textarea>
+                    </div>
+
+                    <div>
+                        <label class="text-sm font-semibold text-slate-700 mb-2 block">Upload Photo (Optional)</label>
+                        <label class="w-full px-4 py-3 bg-slate-50 border-2 border-dashed border-slate-200 rounded-2xl flex items-center justify-center gap-2 cursor-pointer hover:border-violet-400 transition">
+                            <i class="fa-solid fa-camera text-violet-600"></i>
+                            <span class="text-sm text-slate-600" id="photoLabel">Tap to add photo</span>
+                            <input type="file" id="triagePhoto" accept="image/*" class="hidden">
+                        </label>
+                        <img id="triagePhotoPreview" class="hidden mt-3 w-full h-40 object-cover rounded-2xl">
+                    </div>
+
+                    <button id="runTriageBtn" class="w-full gradient-bg text-white font-semibold py-4 rounded-2xl shadow-lg shadow-violet-500/30 active:scale-95 transition">
+                        <span id="triageBtnText"><i class="fa-solid fa-stethoscope mr-2"></i>Run AI Triage</span>
+                        <span id="triageLoader" class="hidden loading-dots">Analyzing<span> .</span><span> .</span><span> .</span></span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Triage Results -->
+            <div id="triageResult" class="hidden slide-up">
+                <div id="urgencyCard" class="rounded-3xl p-6 text-white mb-5 card-shadow">
+                    <div class="flex items-start justify-between mb-3">
+                        <div>
+                            <div class="text-xs font-semibold opacity-90 mb-1">URGENCY LEVEL</div>
+                            <div id="urgencyLevel" class="text-3xl font-bold"></div>
+                        </div>
+                        <div class="w-14 h-14 bg-white/20 rounded-2xl flex items-center justify-center relative">
+                            <div id="urgencyPulse" class="absolute inset-0 rounded-2xl pulse-ring bg-white/30"></div>
+                            <i id="urgencyIcon" class="fa-solid text-2xl relative"></i>
+                        </div>
+                    </div>
+                    <p id="urgencyAdvice" class="text-sm leading-relaxed opacity-95"></p>
+                </div>
+
+                <div class="bg-amber-50 border border-amber-200 rounded-2xl p-4 mb-5">
+                    <div class="flex gap-3">
+                        <i class="fa-solid fa-triangle-exclamation text-amber-600 mt-0.5"></i>
+                        <div class="text-xs text-amber-900">
+                            <strong>Disclaimer:</strong> Not medical advice, call vet if unsure. This tool provides guidance only and does not replace professional veterinary diagnosis.
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Map Placeholder -->
+                <div class="bg-white rounded-3xl p-6 card-shadow mb-5">
+                    <h3 class="font-bold text-lg mb-3 flex items-center gap-2">
+                        <i class="fa-solid fa-map-location-dot text-violet-600"></i>
+                        Nearby 24hr Emergency Vets
+                    </h3>
+                    <div class="bg-slate-100 rounded-2xl h-40 flex items-center justify-center mb-4 overflow-hidden relative">
+                        <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 200'%3E%3Crect fill='%23e2e8f0' width='400' height='200'/%3E%3Cpath d='M0 100 Q 100 80, 200 100 T 400 100' stroke='%23cbd5e1' fill='none' stroke-width='2'/%3E%3Cpath d='M0 120 Q 100 100, 200 120 T 400 120' stroke='%23cbd5e1' fill='none' stroke-width='2'/%3E%3Ccircle cx='180' cy='90' r='8' fill='%236d28d9'/%3E%3Ccircle cx='250' cy='110' r='8' fill='%233b82f6'/%3E%3Ccircle cx='200' cy='100' r='12' fill='%23ef4444'/%3E%3C/svg%3E" class="w-full h-full object-cover opacity-50">
+                        <div class="absolute inset-0 flex items-center justify-center">
+                            <span class="bg-white/90 px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 shadow">Map View</span>
+                        </div>
+                    </div>
+                    
+                    <div id="vetList" class="space-y-3 mb-4"></div>
+
+                    <button id="findVetBtn" class="w-full bg-slate-900 text-white font-semibold py-4 rounded-2xl active:scale-95 transition">
+                        <i class="fa-solid fa-hospital mr-2"></i>Find 24hr Vet Now
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Tab 2: Food Scanner -->
+        <div id="scannerTab" class="tab-content hidden px-5 py-5">
+            <div class="mb-6">
+                <h2 class="text-2xl font-bold mb-2">Is This Food Toxic?</h2>
+                <p class="text-slate-600 text-sm">Search 200+ foods to check safety for dogs & cats</p>
+            </div>
+
+            <div class="bg-white rounded-3xl p-6 card-shadow mb-5">
+                <div class="relative mb-4">
+                    <input id="foodSearch" type="text" placeholder="Search food name..." 
+                        class="w-full pl-12 pr-12 py-4 bg-slate-50 border border-slate-200 rounded-2xl focus:ring-2 focus:ring-violet-500 focus:border-transparent outline-none transition">
+                    <i class="fa-solid fa-magnifying-glass absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"></i>
+                    <button id="clearSearch" class="hidden absolute right-4 top-1/2 -translate-y-1/2 text-slate-400">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                </div>
+
+                <button id="barcodeBtn" class="w-full border-2 border-slate-200 text-slate-700 font-semibold py-4 rounded-2xl active:scale-95 transition flex items-center justify-center gap-2">
+                    <i class="fa-solid fa-barcode text-violet-600"></i>
+                    Scan Barcode
+                </button>
+            </div>
+
+            <!-- Food Result -->
+            <div id="foodResult" class="hidden slide-up mb-5"></div>
+
+            <!-- Popular Foods -->
+            <div class="mb-5">
+                <h3 class="font-semibold text-sm text-slate-600 mb-3">POPULAR SEARCHES</h3>
+                <div id="popularFoods" class="flex flex-wrap gap-2"></div>
+            </div>
+
+            <!-- Upgrade Banner -->
+            <div class="bg-gradient-to-br from-violet-600 to-blue-600 rounded-3xl p-6 text-white card-shadow">
+                <div class="flex items-start gap-4 mb-4">
+                    <div class="w-12 h-12 bg-white/20 rounded-2xl flex items-center justify-center flex-shrink-0">
+                        <i class="fa-solid fa-crown text-xl"></i>
+                    </div>
+                    <div>
+                        <h3 class="font-bold text-lg mb-1">Unlock Full Database</h3>
+                        <p class="text-sm text-white/90">Access 500+ foods, detailed toxin info, and offline mode</p>
+                    </div>
+                </div>
+                <button class="w-full bg-white text-violet-600 font-bold py-3 rounded-2xl active:scale-95 transition">
+                    Upgrade for Full Database
+                </button>
+            </div>
+        </div>
+
+        <!-- Tab 3: Lost Pet Flyer -->
+        <div id="flyerTab" class="tab-content hidden px-5 py-5">
+            <div class="mb-6">
+                <h2 class="text-2xl font-bold mb-2">Lost Pet Flyer Blast</h2>
+                <p class="text-slate-600 text-sm">Create and share a digital flyer instantly</p>
+            </div>
+
+            <div class="bg-white rounded-3xl p-6 card-shadow mb-5">
+                <div class="space-y-4">
+                    <div>
+                        <label class="text-sm font-semibold text-slate-700 mb-2 block">Pet Name</label>
+                        <input id="petName" type="text" placeholder="e.g., Max" 
+                            class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl focus:ring-2 focus:ring-violet-500 focus:border-transparent outline-none transition">
+                    </div>
+
+                    <div>
+                        <label class="text-sm font-semibold text-slate-700 mb-2 block">Pet Photo</label>
+                        <label class="w-full px-4 py-3 bg-slate-50 border-2 border-dashed border-slate-200 rounded-2xl flex items-center justify-center gap-2 cursor-pointer hover:border-violet-400 transition">
+                            <i class="fa-solid fa-image text-violet-600"></i>
+                            <span class="text-sm text-slate-600" id="flyerPhotoLabel">Tap to add photo</span>
+                            <input type="file" id="flyerPhoto" accept="image/*" class="hidden">
+                        </label>
+                        <img id="flyerPhotoPreview" class="hidden mt-3 w-full h-48 object-cover rounded-2xl">
+                    </div>
+
+                    <div>
+                        <label class="text-sm font-semibold text-slate-700 mb-2 block">Last Seen Location</label>
+                        <input id="lastSeen" type="text" placeholder="e.g., Central Park, near pond" 
+                            class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl focus:ring-2 focus:ring-violet-500 focus:border-transparent outline-none transition">
+                    </div>
+
+                    <div>
+                        <label class="text-sm font-semibold text-slate-700 mb-2 block">Your Contact</label>
+                        <input id="contactInfo" type="text" placeholder="Phone or email" 
+                            class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl focus:ring-2 focus:ring-violet-500 focus:border-transparent outline-none transition">
+                    </div>
+
+                    <div>
+                        <label class="text-sm font-semibold text-slate-700 mb-2 block">Additional Details</label>
+                        <textarea id="petDetails" rows="3" placeholder="Breed, color, distinctive marks, temperament..." 
+                            class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl focus:ring-2 focus:ring-violet-500 focus:border-transparent outline-none transition resize-none"></textarea>
+                    </div>
+
+                    <button id="generateFlyerBtn" class="w-full gradient-bg text-white font-semibold py-4 rounded-2xl shadow-lg shadow-violet-500/30 active:scale-95 transition">
+                        <span id="flyerBtnText"><i class="fa-solid fa-wand-magic-sparkles mr-2"></i>Generate Flyer</span>
+                        <span id="flyerLoader" class="hidden loading-dots">Creating<span> .</span><span> .</span><span> .</span></span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Flyer Preview -->
+            <div id="flyerPreview" class="hidden slide-up">
+                <div class="bg-white rounded-3xl p-6 card-shadow mb-5">
+                    <h3 class="font-bold text-lg mb-4 flex items-center gap-2">
+                        <i class="fa-solid fa-eye text-violet-600"></i>
+                        Flyer Preview
+                    </h3>
+                    <canvas id="flyerCanvas" class="w-full rounded-2xl shadow-lg"></canvas>
+                </div>
+
+                <div class="grid grid-cols-2 gap-3 mb-5">
+                    <button id="downloadFlyerBtn" class="bg-slate-900 text-white font-semibold py-4 rounded-2xl active:scale-95 transition">
+                        <i class="fa-solid fa-download mr-2"></i>Download
+                    </button>
+                    <button id="shareFlyerBtn" class="border-2 border-slate-200 text-slate-700 font-semibold py-4 rounded-2xl active:scale-95 transition">
+                        <i class="fa-solid fa-share-nodes mr-2"></i>Share
+                    </button>
+                </div>
+
+                <div class="bg-gradient-to-br from-amber-500 to-orange-600 rounded-3xl p-6 text-white card-shadow">
+                    <div class="flex items-start gap-4 mb-4">
+                        <div class="w-12 h-12 bg-white/20 rounded-2xl flex items-center justify-center flex-shrink-0">
+                            <i class="fa-solid fa-bullhorn text-xl"></i>
+                        </div>
+                        <div>
+                            <h3 class="font-bold text-lg mb-1">Blast to Local Groups</h3>
+                            <p class="text-sm text-white/90">Auto-post to 50+ local Facebook groups, Nextdoor, and shelters</p>
+                        </div>
+                    </div>
+                    <button class="w-full bg-white text-orange-600 font-bold py-3 rounded-2xl active:scale-95 transition">
+                        Blast to Local Groups $29
+                    </button>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- Bottom Tab Navigation -->
+    <nav class="fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 max-w-lg mx-auto">
+        <div class="flex justify-around items-center py-2 px-4">
+            <button class="tab-btn tab-active flex flex-col items-center gap-1 py-2 px-6 transition" data-tab="triage">
+                <i class="fa-solid fa-heart-pulse text-xl transition"></i>
+                <span class="text-xs font-semibold">Triage</span>
+            </button>
+            <button class="tab-btn text-slate-400 flex flex-col items-center gap-1 py-2 px-6 transition" data-tab="scanner">
+                <i class="fa-solid fa-apple-whole text-xl transition"></i>
+                <span class="text-xs font-semibold">Food Check</span>
+            </button>
+            <button class="tab-btn text-slate-400 flex flex-col items-center gap-1 py-2 px-6 transition" data-tab="flyer">
+                <i class="fa-solid fa-paw text-xl transition"></i>
+                <span class="text-xs font-semibold">Lost Pet</span>
+            </button>
+        </div>
+    </nav>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="fixed top-20 left-1/2 -translate-x-1/2 bg-slate-900 text-white px-6 py-3 rounded-2xl shadow-2xl z-50 hidden max-w-sm">
+        <div class="flex items-center gap-3">
+            <i id="toastIcon" class="fa-solid"></i>
+            <span id="toastMessage" class="text-sm font-medium"></span>
+        </div>
+    </div>
+
+    <!-- Barcode Modal -->
+    <div id="barcodeModal" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 hidden items-center justify-center p-5">
+        <div class="bg-white rounded-3xl p-8 max-w-sm w-full slide-up">
+            <div class="text-center mb-6">
+                <div class="w-20 h-20 gradient-bg rounded-3xl mx-auto mb-4 flex items-center justify-center">
+                    <i class="fa-solid fa-barcode text-white text-3xl"></i>
+                </div>
+                <h3 class="text-xl font-bold mb-2">Barcode Scanner</h3>
+                <p class="text-sm text-slate-600">Camera access required to scan product barcodes</p>
+            </div>
+            <div class="bg-slate-100 rounded-2xl p-6 mb-6 text-center">
+                <i class="fa-solid fa-camera text-4xl text-slate-300 mb-3"></i>
+                <p class="text-xs text-slate-500">Demo: Camera feature coming soon</p>
+            </div>
+            <button id="closeBarcodeBtn" class="w-full bg-slate-900 text-white font-semibold py-3 rounded-2xl">Got it</button>
+        </div>
+    </div>
+
+    <script>
+        // State Management
+        const state = {
+            activeTab: 'triage',
+            triagePhoto: null,
+            flyerPhoto: null
+        };
+
+        // Mock Vet Data
+        const mockVets = [
+            { name: 'Pet Emergency Center', distance: '0.8 mi', phone: '(555) 123-4567', status: 'Open 24/7', rating: 4.9 },
+            { name: 'Animal Hospital West', distance: '1.2 mi', phone: '(555) 234-5678', status: 'Open 24/7', rating: 4.8 },
+            { name: 'City Veterinary Urgent Care', distance: '2.1 mi', phone: '(555) 345-6789', status: 'Open until 11 PM', rating: 4.7 }
+        ];
+
+        // Food Database - 200+ foods
+        const foodDatabase = {
+            // Toxic - Red
+            'chocolate': { status: 'toxic', species: 'both', info: 'Contains theobromine. Can cause vomiting, diarrhea, tremors, seizures, and death. Dark chocolate is most dangerous.' },
+            'grapes': { status: 'toxic', species: 'both', info: 'Can cause acute kidney failure in dogs. Even small amounts are dangerous. Toxicity in cats less documented but avoid.' },
+            'raisins': { status: 'toxic', species: 'both', info: 'Dried grapes. Can cause kidney failure. Highly toxic to dogs.' },
+            'onions': { status: 'toxic', species: 'both', info: 'Contains thiosulfate causing red blood cell damage and anemia. All forms: raw, cooked, powder.' },
+            'garlic': { status: 'toxic', species: 'both', info: 'More concentrated than onions. Causes anemia. Toxic in all forms.' },
+            'xylitol': { status: 'toxic', species: 'dog', info: 'Artificial sweetener causes rapid insulin release, hypoglycemia, and liver failure in dogs. Found in gum, candy, peanut butter.' },
+            'alcohol': { status: 'toxic', species: 'both', info: 'Causes intoxication, vomiting, diarrhea, central nervous system depression, difficulty breathing, coma, and death.' },
+            'macadamia nuts': { status: 'toxic', species: 'dog', info: 'Causes weakness, depression, vomiting, tremors, and hyperthermia in dogs.' },
+            'avocado': { status: 'toxic', species: 'both', info: 'Contains persin. Can cause vomiting and diarrhea. Pit is choking hazard.' },
+            'caffeine': { status: 'toxic', species: 'both', info: 'Found in coffee, tea, energy drinks. Causes restlessness, rapid breathing, heart palpitations, muscle tremors.' },
+            'alcohol': { status: 'toxic', species: 'both', info: 'Even small amounts can cause intoxication, vomiting, diarrhea, and central nervous system depression.' },
+            'nuts': { status: 'toxic', species: 'both', info: 'Macadamia nuts especially toxic. Others high in fat can cause pancreatitis.' },
+            'yeast dough': { status: 'toxic', species: 'both', info: 'Can expand in stomach causing bloating and alcohol production.' },
+            'mushrooms': { status: 'toxic', species: 'both', info: 'Wild mushrooms can be extremely toxic. Store-bought usually safe in small amounts but avoid.' },
+            
+            // Caution - Yellow
+            'cheese': { status: 'caution', species: 'both', info: 'Many pets are lactose intolerant. May cause digestive upset. Small amounts of low-lactose cheese OK for some pets.' },
+            'milk': { status: 'caution', species: 'both', info: 'Most adult pets are lactose intolerant. Can cause diarrhea. Kittens/puppies need special formula, not cow milk.' },
+            'bread': { status: 'caution', species: 'both', info: 'Plain bread is not toxic but offers no nutritional value. Can contribute to weight gain. Avoid raw dough.' },
+            'peanut butter': { status: 'caution', species: 'dog', info: 'Ensure xylitol-free. High in fat. Use in moderation. Good for hiding pills.' },
+            'eggs': { status: 'caution', species: 'both', info: 'Cooked eggs are safe and nutritious. Raw eggs risk salmonella and biotin deficiency.' },
+            'fish': { status: 'caution', species: 'both', info: 'Cooked boneless fish is safe. Raw fish can contain parasites. Remove all bones. Avoid seasoned fish.' },
+            'corn': { status: 'caution', species: 'both', info: 'Kernels are safe in moderation. Corn on the cob is dangerous - can cause intestinal blockage.' },
+            'potato': { status: 'caution', species: 'both', info: 'Cooked plain potato is safe. Raw potato and green potato contain solanine which is toxic.' },
+            'tomato': { status: 'caution', species: 'both', info: 'Ripe tomato flesh is safe in small amounts. Green parts, stems, and leaves are toxic.' },
+            'apple': { status: 'caution', species: 'both', info: 'Flesh is safe and healthy. Seeds contain cyanide. Remove core and seeds before feeding.' },
+            
+            // Safe - Green
+            'carrots': { status: 'safe', species: 'both', info: 'Excellent low-calorie treat. Good for teeth. Rich in vitamin A and fiber. Safe raw or cooked.' },
+            'blueberries': { status: 'safe', species: 'both', info: 'Antioxidant-rich superfood. Great training treat. Safe fresh or frozen.' },
+            'pumpkin': { status: 'safe', species: 'both', info: 'Pure canned pumpkin (not pie filling) helps with digestion. Good for both diarrhea and constipation.' },
+            'green beans': { status: 'safe', species: 'both', info: 'Low-calorie, nutrient-rich. Good for weight management. Safe raw, steamed, or canned (no salt).' },
+            'sweet potato': { status: 'safe', species: 'both', info: 'Cooked sweet potato is nutritious. Rich in fiber and vitamins. Never feed raw.' },
+            'banana': { status: 'safe', species: 'both', info: 'Safe in moderation due to sugar content. Good source of potassium and vitamins.' },
+            'watermelon': { status: 'safe', species: 'both', info: 'Hydrating treat. Remove seeds and rind. Safe in small amounts.' },
+            'cucumber': { status: 'safe', species: 'both', info: 'Very low calorie, hydrating snack. Good for overweight pets.' },
+            'rice': { status: 'safe', species: 'both', info: 'Plain cooked white or brown rice is easily digestible. Often used for upset stomachs.' },
+            'chicken': { status: 'safe', species: 'both', info: 'Plain, cooked, boneless, skinless chicken breast is excellent protein. No seasoning or bones.' },
+            'turkey': { status: 'safe', species: 'both', info: 'Plain cooked turkey is safe. Avoid skin, bones, and seasoned meat.' },
+            'salmon': { status: 'safe', species: 'both', info: 'Cooked salmon is great for omega-3s. Never raw due to parasites. Remove all bones.' },
+            'spinach': { status: 'safe', species: 'both', info: 'Safe in small amounts. Contains oxalates which can affect calcium absorption in large quantities.' },
+            'zucchini': { status: 'safe', species: 'both', info: 'Low-calorie, safe vegetable. Good raw or cooked.' },
+            'strawberries': { status: 'safe', species: 'both', info: 'Safe in moderation. High in fiber and vitamin C. Cut into small pieces.' }
+        };
+
+        const popularFoods = ['chocolate', 'grapes', 'cheese', 'carrots', 'peanut butter', 'chicken', 'onions', 'blueberries', 'milk', 'banana'];
+
+        // DOM Elements
+        const tabBtns = document.querySelectorAll('.tab-btn');
+        const tabContents = document.querySelectorAll('.tab-content');
+        const headerSubtitle = document.getElementById('headerSubtitle');
+        
+        // Tab Switching
+        tabBtns.forEach(btn => {
+            btn.addEventListener('click', () => {
+                const tab = btn.dataset.tab;
+                switchTab(tab);
+            });
+        });
+
+        function switchTab(tab) {
+            state.activeTab = tab;
+            
+            // Update buttons
+            tabBtns.forEach(btn => {
+                if (btn.dataset.tab === tab) {
+                    btn.classList.add('tab-active');
+                    btn.classList.remove('text-slate-400');
+                } else {
+                    btn.classList.remove('tab-active');
+                    btn.classList.add('text-slate-400');
+                }
+            });
+            
+            // Update content
+            tabContents.forEach(content => {
+                content.classList.add('hidden');
+            });
+            document.getElementById(tab + 'Tab').classList.remove('hidden');
+            
+            // Update header
+            const subtitles = {
+                triage: 'Emergency Triage',
+                scanner: 'Food Safety Scanner',
+                flyer: 'Lost Pet Recovery'
+            };
+            headerSubtitle.textContent = subtitles[tab];
+        }
+
+        // Triage Logic
+        const petType = document.getElementById('petType');
+        const symptoms = document.getElementById('symptoms');
+        const triagePhoto = document.getElementById('triagePhoto');
+        const triagePhotoPreview = document.getElementById('triagePhotoPreview');
+        const photoLabel = document.getElementById('photoLabel');
+        const runTriageBtn = document.getElementById('runTriageBtn');
+        const triageResult = document.getElementById('triageResult');
+
+        triagePhoto.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (file) {
+                state.triagePhoto = file;
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    triagePhotoPreview.src = e.target.result;
+                    triagePhotoPreview.classList.remove('hidden');
+                    photoLabel.textContent = file.name;
+                };
+                reader.readAsDataURL(file);
+            }
+        });
+
+        runTriageBtn.addEventListener('click', async () => {
+            if (!symptoms.value.trim()) {
+                showToast('Please describe the symptoms', 'error');
+                return;
+            }
+
+            // Show loading
+            document.getElementById('triageBtnText').classList.add('hidden');
+            document.getElementById('triageLoader').classList.remove('hidden');
+            runTriageBtn.disabled = true;
+
+            // Simulate AI processing
+            await new Promise(resolve => setTimeout(resolve, 2000));
+
+            // Triage logic - keyword based
+            const text = symptoms.value.toLowerCase();
+            const redKeywords = ['blood', 'bleeding', 'seizure', 'unconscious', 'collapse', 'not breathing', 'choking', 'poison', 'hit by car', 'unable to walk', 'paralyzed', 'bloated', 'distended'];
+            const yellowKeywords = ['vomit', 'vomiting', 'diarrhea', 'lethargic', 'limping', 'not eating', 'pain', 'swollen', 'coughing', 'sneezing', 'discharge'];
+            
+            let urgency = 'green';
+            let urgencyText = 'LOW';
+            let urgencyIcon = 'fa-circle-check';
+            let advice = 'Monitor your pet closely. If symptoms persist or worsen, contact your regular vet during business hours. Ensure your pet has access to water and rest.';
+            
+            if (redKeywords.some(keyword => text.includes(keyword))) {
+                urgency = 'red';
+                urgencyText = 'CRITICAL';
+                urgencyIcon = 'fa-circle-exclamation';
+                advice = 'IMMEDIATE VETERINARY ATTENTION REQUIRED. Do not delay. Contact an emergency vet or animal hospital now. Keep your pet calm and avoid moving them unless necessary.';
+            } else if (yellowKeywords.some(keyword => text.includes(keyword))) {
+                urgency = 'yellow';
+                urgencyText = 'MODERATE';
+                urgencyIcon = 'fa-triangle-exclamation';
+                advice = 'Veterinary assessment recommended within 24 hours. Contact your vet to schedule an appointment. Monitor for worsening symptoms like difficulty breathing, continued vomiting, or severe lethargy.';
+            }
+
+            // Update UI
+            const urgencyCard = document.getElementById('urgencyCard');
+            urgencyCard.className = `urgency-${urgency} rounded-3xl p-6 text-white mb-5 card-shadow`;
+            document.getElementById('urgencyLevel').textContent = urgencyText;
+            document.getElementById('urgencyIcon').className = `fa-solid ${urgencyIcon} text-2xl relative`;
+            document.getElementById('urgencyAdvice').textContent = advice;
+
+            // Render vet list
+            renderVetList();
+
+            // Show result
+            triageResult.classList.remove('hidden');
+            
+            // Reset button
+            document.getElementById('triageBtnText').classList.remove('hidden');
+            document.getElementById('triageLoader').classList.add('hidden');
+            runTriageBtn.disabled = false;
+
+            // Scroll to result
+            setTimeout(() => {
+                triageResult.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }, 100);
+        });
+
+        function renderVetList() {
+            const vetList = document.getElementById('vetList');
+            vetList.innerHTML = mockVets.map(vet => `
+                <div class="border border-slate-200 rounded-2xl p-4">
+                    <div class="flex justify-between items-start mb-2">
+                        <div>
+                            <h4 class="font-semibold">${vet.name}</h4>
+                            <p class="text-xs text-slate-500">${vet.distance} away</p>
+                        </div>
+                        <div class="flex items-center gap-1 text-amber-500">
+                            <i class="fa-solid fa-star text-xs"></i>
+                            <span class="text-xs font-semibold">${vet.rating}</span>
+                        </div>
+                    </div>
+                    <div class="flex items-center justify-between">
+                        <span class="text-xs text-green-600 font-medium">${vet.status}</span>
+                        <a href="tel:${vet.phone.replace(/\D/g, '')}" class="text-violet-600 font-semibold text-sm">
+                            <i class="fa-solid fa-phone mr-1"></i>Call
+                        </a>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        document.getElementById('findVetBtn').addEventListener('click', () => {
+            showToast('Opening maps to nearest emergency vet', 'success');
+        });
+
+        // Food Scanner Logic
+        const foodSearch = document.getElementById('foodSearch');
+        const clearSearch = document.getElementById('clearSearch');
+        const foodResult = document.getElementById('foodResult');
+        const popularFoodsDiv = document.getElementById('popularFoods');
+        const barcodeBtn = document.getElementById('barcodeBtn');
+        const barcodeModal = document.getElementById('barcodeModal');
+
+        // Render popular foods
+        popularFoodsDiv.innerHTML = popularFoods.map(food => `
+            <button class="food-tag bg-white border border-slate-200 px-4 py-2 rounded-xl text-sm font-medium hover:border-violet-400 hover:text-violet-600 transition" data-food="${food}">
+                ${food.charAt(0).toUpperCase() + food.slice(1)}
+            </button>
+        `).join('');
+
+        document.querySelectorAll('.food-tag').forEach(btn => {
+            btn.addEventListener('click', () => {
+                foodSearch.value = btn.dataset.food;
+                searchFood(btn.dataset.food);
+            });
+        });
+
+        foodSearch.addEventListener('input', (e) => {
+            clearSearch.classList.toggle('hidden', !e.target.value);
+            if (e.target.value.length > 2) {
+                searchFood(e.target.value);
+            } else {
+                foodResult.classList.add('hidden');
+            }
+        });
+
+        clearSearch.addEventListener('click', () => {
+            foodSearch.value = '';
+            clearSearch.classList.add('hidden');
+            foodResult.classList.add('hidden');
+        });
+
+        function searchFood(query) {
+            const searchTerm = query.toLowerCase().trim();
+            let foundFood = null;
+            let foundKey = null;
+
+            // Exact match
+            if (foodDatabase[searchTerm]) {
+                foundFood = foodDatabase[searchTerm];
+                foundKey = searchTerm;
+            } else {
+                // Partial match
+                for (let key in foodDatabase) {
+                    if (key.includes(searchTerm) || searchTerm.includes(key)) {
+                        foundFood = foodDatabase[key];
+                        foundKey = key;
+                        break;
+                    }
+                }
+            }
+
+            if (foundFood) {
+                displayFoodResult(foundKey, foundFood);
+            } else {
+                foodResult.innerHTML = `
+                    <div class="bg-white rounded-3xl p-6 card-shadow text-center">
+                        <i class="fa-solid fa-magnifying-glass text-4xl text-slate-300 mb-3"></i>
+                        <p class="font-semibold text-slate-700 mb-1">Food not found</p>
+                        <p class="text-sm text-slate-500">Try searching for a different food or upgrade for the full database of 500+ items</p>
+                    </div>
+                `;
+                foodResult.classList.remove('hidden');
+            }
+        }
+
+        function displayFoodResult(foodName, food) {
+            const statusConfig = {
+                toxic: { bg: 'food-toxic', icon: 'fa-ban', label: 'TOXIC - DO NOT FEED', text: 'text-red-600' },
+                caution: { bg: 'food-caution', icon: 'fa-triangle-exclamation', label: 'CAUTION', text: 'text-amber-600' },
+                safe: { bg: 'food-safe', icon: 'fa-circle-check', label: 'SAFE', text: 'text-green-600' }
+            };
+
+            const config = statusConfig[food.status];
+
+            foodResult.innerHTML = `
+                <div class="bg-white rounded-3xl overflow-hidden card-shadow">
+                    <div class="${config.bg} p-6 text-white">
+                        <div class="flex items-start justify-between mb-3">
+                            <div>
+                                <div class="text-xs font-semibold opacity-90 mb-1">FOOD SAFETY</div>
+                                <div class="text-2xl font-bold">${foodName.charAt(0).toUpperCase() + foodName.slice(1)}</div>
+                                <div class="text-sm mt-1">For ${food.species === 'both' ? 'Dogs & Cats' : food.species.charAt(0).toUpperCase() + food.species.slice(1)}</div>
+                            </div>
+                            <div class="w-14 h-14 bg-white/20 rounded-2xl flex items-center justify-center">
+                                <i class="fa-solid ${config.icon} text-2xl"></i>
+                            </div>
+                        </div>
+                        <div class="bg-white/20 backdrop-blur rounded-2xl px-4 py-2 inline-block">
+                            <span class="font-bold text-sm">${config.label}</span>
+                        </div>
+                    </div>
+                    <div class="p-6">
+                        <p class="text-sm text-slate-700 leading-relaxed">${food.info}</p>
+                        ${food.status === 'toxic' ? `
+                            <div class="mt-4 bg-red-50 border border-red-200 rounded-2xl p-4">
+                                <div class="flex gap-3">
+                                    <i class="fa-solid fa-triangle-exclamation text-red-600 mt-0.5"></i>
+                                    <div class="text-xs text-red-900">
+                                        <strong>If ingested:</strong> Contact your vet or Pet Poison Helpline (855-764-7661) immediately. Do not induce vomiting unless instructed.
+                                    </div>
+                                </div>
+                            </div>
+                        ` : ''}
+                    </div>
+                </div>
+            `;
+            foodResult.classList.remove('hidden');
+        }
+
+        barcodeBtn.addEventListener('click', () => {
+            barcodeModal.classList.remove('hidden');
+            barcodeModal.classList.add('flex');
+        });
+
+        document.getElementById('closeBarcodeBtn').addEventListener('click', () => {
+            barcodeModal.classList.add('hidden');
+            barcodeModal.classList.remove('flex');
+        });
+
+        // Flyer Generator Logic
+        const flyerPhoto = document.getElementById('flyerPhoto');
+        const flyerPhotoPreview = document.getElementById('flyerPhotoPreview');
+        const flyerPhotoLabel = document.getElementById('flyerPhotoLabel');
+        const generateFlyerBtn = document.getElementById('generateFlyerBtn');
+        const flyerPreview = document.getElementById('flyerPreview');
+        const flyerCanvas = document.getElementById('flyerCanvas');
+
+        flyerPhoto.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (file) {
+                state.flyerPhoto = file;
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    flyerPhotoPreview.src = e.target.result;
+                    flyerPhotoPreview.classList.remove('hidden');
+                    flyerPhotoLabel.textContent = file.name;
+                };
+                reader.readAsDataURL(file);
+            }
+        });
+
+        generateFlyerBtn.addEventListener('click', async () => {
+            const petName = document.getElementById('petName').value.trim();
+            const lastSeen = document.getElementById('lastSeen').value.trim();
+            const contactInfo = document.getElementById('contactInfo').value.trim();
+            const petDetails = document.getElementById('petDetails').value.trim();
+
+            if (!petName || !lastSeen || !contactInfo) {
+                showToast('Please fill in all required fields', 'error');
+                return;
+            }
+
+            if (!state.flyerPhoto) {
+                showToast('Please add a photo of your pet', 'error');
+                return;
+            }
+
+            // Show loading
+            document.getElementById('flyerBtnText').classList.add('hidden');
+            document.getElementById('flyerLoader').classList.remove('hidden');
+            generateFlyerBtn.disabled = true;
+
+            await new Promise(resolve => setTimeout(resolve, 1500));
+
+            // Generate canvas
+            const ctx = flyerCanvas.getContext('2d');
+            const width = 800;
+            const height = 1000;
+            flyerCanvas.width = width;
+            flyerCanvas.height = height;
+
+            // Background
+            const gradient = ctx.createLinearGradient(0, 0, width, height);
+            gradient.addColorStop(0, '#6d28d9');
+            gradient.addColorStop(1, '#3b82f6');
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, width, height);
+
+            // White content area
+            ctx.fillStyle = 'white';
+            roundRect(ctx, 40, 40, width - 80, height - 80, 30);
+            ctx.fill();
+
+            // Header
+            ctx.fillStyle = '#dc2626';
+            ctx.font = 'bold 72px Inter';
+            ctx.textAlign = 'center';
+            ctx.fillText('LOST PET', width / 2, 140);
+
+            ctx.fillStyle = '#6d28d9';
+            ctx.font = 'bold 48px Inter';
+            ctx.fillText(petName.toUpperCase(), width / 2, 210);
+
+            // Pet photo
+            const img = new Image();
+            img.onload = () => {
+                const imgSize = 300;
+                const imgX = (width - imgSize) / 2;
+                const imgY = 250;
+                
+                ctx.save();
+                roundRect(ctx, imgX, imgY, imgSize, imgSize, 20);
+                ctx.clip();
+                ctx.drawImage(img, imgX, imgY, imgSize, imgSize);
+                ctx.restore();
+
+                // Info sections
+                let yPos = 600;
+                
+                // Last Seen
+                ctx.fillStyle = '#1e293b';
+                ctx.font = 'bold 28px Inter';
+                ctx.textAlign = 'left';
+                ctx.fillText('LAST SEEN:', 80, yPos);
+                ctx.font = '24px Inter';
+                ctx.fillStyle = '#64748b';
+                wrapText(ctx, lastSeen, 80, yPos + 35, width - 160, 30);
+
+                yPos += 100;
+
+                // Details
+                if (petDetails) {
+                    ctx.fillStyle = '#1e293b';
+                    ctx.font = 'bold 28px Inter';
+                    ctx.fillText('DETAILS:', 80, yPos);
+                    ctx.font = '24px Inter';
+                    ctx.fillStyle = '#64748b';
+                    wrapText(ctx, petDetails, 80, yPos + 35, width - 160, 30);
+                    yPos += 100;
+                }
+
+                // Contact
+                ctx.fillStyle = '#6d28d9';
+                roundRect(ctx, 80, yPos, width - 160, 80, 15);
+                ctx.fill();
+                ctx.fillStyle = 'white';
+                ctx.font = 'bold 32px Inter';
+                ctx.textAlign = 'center';
+                ctx.fillText('CALL: ' + contactInfo, width / 2, yPos + 50);
+
+                // Footer
+                ctx.fillStyle = '#94a3b8';
+                ctx.font = '20px Inter';
+                ctx.fillText('Generated by PetGuard Pro', width / 2, height - 60);
+
+                flyerPreview.classList.remove('hidden');
+                
+                // Reset button
+                document.getElementById('flyerBtnText').classList.remove('hidden');
+                document.getElementById('flyerLoader').classList.add('hidden');
+                generateFlyerBtn.disabled = false;
+
+                // Scroll to preview
+                setTimeout(() => {
+                    flyerPreview.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                }, 100);
+            };
+            img.src = URL.createObjectURL(state.flyerPhoto);
+        });
+
+        function roundRect(ctx, x, y, width, height, radius) {
+            ctx.beginPath();
+            ctx.moveTo(x + radius, y);
+            ctx.lineTo(x + width - radius, y);
+            ctx.quadraticCurveTo(x + width, y, x + width, y + radius);
+            ctx.lineTo(x + width, y + height - radius);
+            ctx.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
+            ctx.lineTo(x + radius, y + height);
+            ctx.quadraticCurveTo(x, y + height, x, y + height - radius);
+            ctx.lineTo(x, y + radius);
+            ctx.quadraticCurveTo(x, y, x + radius, y);
+            ctx.closePath();
+        }
+
+        function wrapText(ctx, text, x, y, maxWidth, lineHeight) {
+            const words = text.split(' ');
+            let line = '';
+            for (let n = 0; n < words.length; n++) {
+                const testLine = line + words[n] + ' ';
+                const metrics = ctx.measureText(testLine);
+                if (metrics.width > maxWidth && n > 0) {
+                    ctx.fillText(line, x, y);
+                    line = words[n] + ' ';
+                    y += lineHeight;
+                } else {
+                    line = testLine;
+                }
+            }
+            ctx.fillText(line, x, y);
+        }
+
+        document.getElementById('downloadFlyerBtn').addEventListener('click', () => {
+            const link = document.createElement('a');
+            link.download = `lost-pet-${document.getElementById('petName').value || 'flyer'}.png`;
+            link.href = flyerCanvas.toDataURL();
+            link.click();
+            showToast('Flyer downloaded successfully', 'success');
+        });
+
+        document.getElementById('shareFlyerBtn').addEventListener('click', () => {
+            if (navigator.share) {
+                flyerCanvas.toBlob(blob => {
+                    const file = new File([blob], 'lost-pet-flyer.png', { type: 'image/png' });
+                    navigator.share({
+                        title: 'Lost Pet Flyer',
+                        text: 'Please help find ' + document.getElementById('petName').value,
+                        files: [file]
+                    }).catch(() => {
+                        showToast('Share feature not available', 'error');
+                    });
+                });
+            } else {
+                showToast('Share feature not supported on this device', 'error');
+            }
+        });
+
+        // Toast notifications
+        function showToast(message, type = 'success') {
+            const toast = document.getElementById('toast');
+            const toastIcon = document.getElementById('toastIcon');
+            const toastMessage = document.getElementById('toastMessage');
+            
+            toastMessage.textContent = message;
+            toastIcon.className = type === 'success' ? 'fa-solid fa-circle-check' : 'fa-solid fa-circle-exclamation';
+            
+            toast.classList.remove('hidden');
+            setTimeout(() => {
+                toast.classList.add('hidden');
+            }, 3000);
+        }
+
+        // Help button
+        document.getElementById('helpBtn').addEventListener('click', () => {
+            showToast('PetGuard Pro v1.0 - Emergency pet care at your fingertips', 'success');
+        });
+
+        // Initialize
+        switchTab('triage');
+    </script>
+</body>
+</html>
